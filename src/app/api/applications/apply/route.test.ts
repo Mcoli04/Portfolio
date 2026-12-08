@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { handleApplyRequest } from "./route";
+import { handleApplyRequest } from "@/lib/applications/handle-apply-request";
 
 /**
  * Drives the REAL handleApplyRequest() end to end against a small, stateful
