@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Heart, ListChecks, User, SlidersHorizontal, Settings, LogOut } from "lucide-react";
+import { Heart, ListChecks, User, SlidersHorizontal, Settings, LogOut, CreditCard } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -12,9 +12,10 @@ const NAV_ITEMS = [
   { href: "/profile", label: "Profile", icon: User },
   { href: "/preferences", label: "Preferences", icon: SlidersHorizontal },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/billing", label: "Billing", icon: CreditCard },
 ];
 
-const MOBILE_ITEMS = NAV_ITEMS.filter((item) => item.href !== "/preferences" && item.href !== "/settings");
+const MOBILE_ITEMS = NAV_ITEMS.filter((item) => !["/preferences", "/settings", "/billing"].includes(item.href));
 
 export function DesktopSidebar() {
   const pathname = usePathname();

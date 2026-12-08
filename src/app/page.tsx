@@ -10,6 +10,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PublicHeader } from "@/components/marketing/public-header";
 
 const HOW_IT_WORKS = [
   {
@@ -62,23 +63,16 @@ const FEATURES = [
   },
 ];
 
+const FREE_TOOLS = [
+  { href: "/tools/ats-checker", title: "ATS resume checker", description: "See how your CV scores against a job description." },
+  { href: "/tools/interview-questions", title: "Interview questions", description: "Get the questions you're likely to be asked for a role." },
+  { href: "/tools/follow-up-email", title: "Follow-up email writer", description: "A polite follow-up or thank-you email in seconds." },
+];
+
 export default function LandingPage() {
   return (
     <main className="min-h-screen bg-gradient-to-b from-brand-50 via-white to-white">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
-        <div className="flex items-center gap-2 text-lg font-bold tracking-tight text-slate-900">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">S</span>
-          Sqwer
-        </div>
-        <nav className="flex items-center gap-3">
-          <Link href="/login" className="text-sm font-medium text-slate-600 hover:text-slate-900">
-            Log In
-          </Link>
-          <Link href="/signup">
-            <Button size="sm">Get Started</Button>
-          </Link>
-        </nav>
-      </header>
+      <PublicHeader />
 
       <section className="mx-auto flex max-w-4xl flex-col items-center px-6 pb-20 pt-16 text-center animate-fade-in">
         <span className="mb-6 inline-flex items-center gap-1.5 rounded-full bg-brand-100 px-3 py-1 text-xs font-semibold text-brand-700">
@@ -138,6 +132,21 @@ export default function LandingPage() {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-6xl px-6 pt-20">
+        <h2 className="text-center text-sm font-semibold uppercase tracking-wider text-brand-600">Free tools — no sign-up</h2>
+        <div className="mt-8 grid gap-6 sm:grid-cols-3">
+          {FREE_TOOLS.map((tool) => (
+            <Link key={tool.href} href={tool.href} className="rounded-2xl border border-slate-100 bg-white p-6 shadow-card transition hover:border-brand-200">
+              <h3 className="text-base font-semibold text-slate-900">{tool.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">{tool.description}</p>
+              <span className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-brand-600">
+                Try it <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </Link>
+          ))}
         </div>
       </section>
 

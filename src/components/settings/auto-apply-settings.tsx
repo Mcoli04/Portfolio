@@ -18,6 +18,7 @@ export function AutoApplySettings({ profile }: { profile: Profile }) {
   const router = useRouter();
   const [mode, setMode] = useState<AutoApplyMode>(profile.auto_apply_mode);
   const [authorized, setAuthorized] = useState(profile.auto_apply_authorized);
+  const [reviewDrafts, setReviewDrafts] = useState(profile.review_drafts_before_submit ?? false);
   const [saving, setSaving] = useState(false);
 
   async function save(nextMode: AutoApplyMode, nextAuthorized: boolean) {
@@ -30,6 +31,7 @@ export function AutoApplySettings({ profile }: { profile: Profile }) {
           auto_apply_mode: nextMode,
           auto_apply_authorized: nextAuthorized,
           auto_apply_authorized_at: nextAuthorized ? new Date().toISOString() : null,
+          review_drafts_before_submit: reviewDrafts,
         })
         .eq("id", profile.id);
       if (error) {
@@ -72,6 +74,19 @@ export function AutoApplySettings({ profile }: { profile: Profile }) {
         <span className="text-sm text-slate-700">
           I authorize automatic job applications on my behalf. Unchecking this immediately stops all automatic
           submissions — every swipe right will require manual completion until re-authorized.
+        </span>
+      </label>
+
+      <label className="mt-3 flex items-start gap-3 rounded-xl border border-slate-200 p-4">
+        <input
+          type="checkbox"
+          checked={reviewDrafts}
+          onChange={(e) => setReviewDrafts(e.target.checked)}
+          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+        />
+        <span className="text-sm text-slate-700">
+          Ask me before each application is sent. You&apos;ll see the tailored CV and cover letter, can edit them, and
+          nothing goes to the employer until you approve.
         </span>
       </label>
 

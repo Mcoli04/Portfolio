@@ -83,6 +83,18 @@ export default async function ApplicationsPage() {
                 </a>
               )}
 
+              {app.status === "awaiting_approval" && (
+                <a href={`/applications/${app.id}/drafts`} className="text-xs font-semibold text-sky-700 hover:underline">
+                  Review &amp; approve
+                </a>
+              )}
+
+              {["applying", "submitted", "interview", "offer", "manual_required"].includes(app.status) && app.jobs && (
+                <a href={`/applications/${app.id}/interview`} className="text-xs font-medium text-violet-700 hover:underline">
+                  Prepare for interview
+                </a>
+              )}
+
               {app.jobs?.application_url && app.status === "manual_required" && (
                 <a
                   href={app.jobs.application_url}

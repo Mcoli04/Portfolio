@@ -10,11 +10,23 @@ import { normalizeApplicationOnlyAnswer } from "./application-only-answer";
 import { getApplicationProvider } from "./provider-registry";
 import { selectChannel } from "./channel-selection";
 import type { ApplicationProvider, CandidateApplicationData, FormField } from "./types";
+import { isBillingConfigured } from "@/lib/config";
+import { hasAutoApplyCredit, providerConsumesCredit } from "@/lib/billing/plans";
 
 export type EngineOutcome =
   | { status: "submitted"; externalApplicationId?: string; provider: string }
   | { status: "manual_required"; reason: string }
+  | { status: "awaiting_approval"; reason: string }
   | { status: "failed"; reason: string };
+
+export interface EngineOptions {
+  /**
+   * Whether Auto Apply credits are checked before, and charged after, a
+   * real submission. Defaults to whether billing is configured: with no
+   * way to buy credits, none are required.
+   */
+  enforceCredits?: boolean;
+}
 
 interface RunContext {
   supabase: SupabaseClient;
@@ -93,6 +105,12 @@ export function selectProvider(job: Job): ApplicationProvider | null {
  * "submitted" once the chosen provider actually confirmed it.
  */
 export class ApplicationAutomationEngine {
+  private readonly enforceCredits: boolean;
+
+  constructor(options: EngineOptions = {}) {
+    this.enforceCredits = options.enforceCredits ?? isBillingConfigured;
+  }
+
   async run(ctx: RunContext): Promise<EngineOutcome> {
     const { supabase, application, job, profile, resumeVersion } = ctx;
 
@@ -124,41 +142,108 @@ export class ApplicationAutomationEngine {
       return { status: "manual_required", reason: "No automatic application channel available." };
     }
 
-    const baseResumeText = resumeVersion.parsed_data ? summarizeParsedCv(resumeVersion.parsed_data as never, profile) : profileToResumeText(profile);
+    let resumeText: string;
+    let coverLetterText: string;
+    let submittedResumeDocId: string | undefined;
+    let coverLetterDocId: string | undefined;
 
-    const tailored = await tailorCvForJob(baseResumeText, resumeVersion.parsed_data, job);
-    const { data: submittedResumeDoc } = await supabase
-      .from("submitted_documents")
-      .insert({
-        application_id: application.id,
-        user_id: profile.id,
-        doc_type: "resume",
-        content_text: tailored.text,
-        tailored: tailored.tailored,
-      })
-      .select()
-      .single();
-    await logEvent(supabase, application.id, "CV_TAILORED", { tailored: tailored.tailored });
+    if (application.drafts_approved_at) {
+      // The user approved (and possibly edited) these exact drafts. Send
+      // those — never silently regenerate different documents they didn't see.
+      const approved = await this.loadApprovedDrafts(supabase, application);
+      if (!approved) {
+        await supabase.from("applications").update({ drafts_approved_at: null }).eq("id", application.id);
+        const reason = "The CV and cover letter you approved could not be found. Please review the application again.";
+        await this.markManual(supabase, application, reason, { channel: { method: job.application_method, provider: provider.key } });
+        return { status: "manual_required", reason };
+      }
+      ({ resumeText, coverLetterText, submittedResumeDocId, coverLetterDocId } = approved);
+      await logEvent(supabase, application.id, "APPROVED_DRAFTS_USED", { approvedAt: application.drafts_approved_at });
+    } else {
+      const baseResumeText = resumeVersion.parsed_data ? summarizeParsedCv(resumeVersion.parsed_data as never, profile) : profileToResumeText(profile);
 
-    const coverLetter = await generateCoverLetter(profile, job);
-    const { data: coverLetterDoc } = await supabase
-      .from("submitted_documents")
-      .insert({
-        application_id: application.id,
-        user_id: profile.id,
-        doc_type: "cover_letter",
-        content_text: coverLetter.text,
-        tailored: coverLetter.aiAssisted,
-      })
-      .select()
-      .single();
-    await logEvent(supabase, application.id, "COVER_LETTER_CREATED", { aiAssisted: coverLetter.aiAssisted });
+      const tailored = await tailorCvForJob(baseResumeText, resumeVersion.parsed_data, job);
+      const { data: submittedResumeDoc } = await supabase
+        .from("submitted_documents")
+        .insert({
+          application_id: application.id,
+          user_id: profile.id,
+          doc_type: "resume",
+          content_text: tailored.text,
+          tailored: tailored.tailored,
+        })
+        .select()
+        .single();
+      await logEvent(supabase, application.id, "CV_TAILORED", { tailored: tailored.tailored });
+
+      const coverLetter = await generateCoverLetter(profile, job);
+      const { data: coverLetterDoc } = await supabase
+        .from("submitted_documents")
+        .insert({
+          application_id: application.id,
+          user_id: profile.id,
+          doc_type: "cover_letter",
+          content_text: coverLetter.text,
+          tailored: coverLetter.aiAssisted,
+        })
+        .select()
+        .single();
+      await logEvent(supabase, application.id, "COVER_LETTER_CREATED", { aiAssisted: coverLetter.aiAssisted });
+
+      resumeText = tailored.text;
+      coverLetterText = coverLetter.text;
+      submittedResumeDocId = submittedResumeDoc?.id;
+      coverLetterDocId = coverLetterDoc?.id;
+    }
 
     const answerResolution = await this.resolveApplicationAnswers(supabase, application, job, profile, provider, {
-      resumeText: tailored.text,
-      coverLetterText: coverLetter.text,
+      resumeText,
+      coverLetterText,
     });
     if (answerResolution.blocked) return answerResolution.outcome;
+
+    if (profile.review_drafts_before_submit && !application.drafts_approved_at) {
+      const reason = "Your tailored CV and cover letter are ready. Review and approve them to send this application.";
+      await supabase
+        .from("applications")
+        .update({
+          status: "awaiting_approval",
+          manual_required: false,
+          error_message: null,
+          submitted_resume_id: submittedResumeDocId,
+          cover_letter_id: coverLetterDocId,
+          application_method: job.application_method,
+          application_provider: provider.key,
+        })
+        .eq("id", application.id);
+      await logEvent(supabase, application.id, "DRAFTS_READY_FOR_APPROVAL", { provider: provider.key });
+      await supabase.from("notifications").insert({
+        user_id: profile.id,
+        type: "drafts_ready_for_approval",
+        title: "Application ready to review",
+        body: `Your application for ${job.title} at ${job.company_name} is ready. Approve it to send.`,
+        metadata: { jobId: job.id, applicationId: application.id },
+      });
+      return { status: "awaiting_approval", reason };
+    }
+
+    const chargesCredit = this.enforceCredits && providerConsumesCredit(provider.key);
+    if (chargesCredit) {
+      const { data: account, error: accountError } = await supabase
+        .from("billing_accounts")
+        .select("auto_apply_credits")
+        .eq("user_id", profile.id)
+        .maybeSingle();
+      if (accountError) console.error("[engine] could not read billing account", accountError.message);
+      if (!hasAutoApplyCredit(true, account ?? null)) {
+        const reason = "You're out of Auto Apply credits. Buy more on the Billing page, or apply on the company's site.";
+        await this.markManual(supabase, application, reason, {
+          channel: { method: job.application_method, provider: provider.key },
+          metadata: { blockedReason: "no_auto_apply_credits" },
+        });
+        return { status: "manual_required", reason };
+      }
+    }
 
     const candidate: CandidateApplicationData = {
       fullName: profile.full_name ?? profile.email,
@@ -166,9 +251,9 @@ export class ApplicationAutomationEngine {
       lastName: profile.last_name ?? undefined,
       email: profile.email,
       phone: profile.phone ?? undefined,
-      resumeText: tailored.text,
+      resumeText,
       resumeFileName: resumeVersion.file_name,
-      coverLetterText: coverLetter.text,
+      coverLetterText,
       answers: answerResolution.answers,
     };
 
@@ -176,8 +261,8 @@ export class ApplicationAutomationEngine {
       .from("applications")
       .update({
         status: "applying",
-        submitted_resume_id: submittedResumeDoc?.id,
-        cover_letter_id: coverLetterDoc?.id,
+        submitted_resume_id: submittedResumeDocId,
+        cover_letter_id: coverLetterDocId,
         application_method: job.application_method,
         application_provider: provider.key,
       })
@@ -197,6 +282,14 @@ export class ApplicationAutomationEngine {
         })
         .eq("id", application.id);
       await logEvent(supabase, application.id, "APPLICATION_SUBMITTED", { provider: provider.key, externalApplicationId: result.externalApplicationId });
+
+      if (chargesCredit) {
+        // Charged only after the employer confirmed receipt. A failure here
+        // must not turn a real submission into an error for the user.
+        const { error: chargeError } = await supabase.rpc("charge_auto_apply_credit", { p_application_id: application.id });
+        if (chargeError) console.error("[engine] failed to charge Auto Apply credit", chargeError.message);
+        else await logEvent(supabase, application.id, "AUTO_APPLY_CREDIT_CHARGED", {});
+      }
 
       const verified = result.externalApplicationId ? await provider.verifySubmission(result.externalApplicationId) : true;
       if (verified) {
@@ -518,6 +611,32 @@ if (applicationOnly) {
       [...resolvedQuestions, ...resolvedIdentity].map((r) => [r.field.id, r.answer])
     );
     return { blocked: false, answers };
+  }
+
+  /**
+   * The exact drafts the user approved, or null if either is missing — in
+   * which case the caller must not fall back to regenerating new ones.
+   */
+  private async loadApprovedDrafts(
+    supabase: SupabaseClient,
+    application: Application
+  ): Promise<{ resumeText: string; coverLetterText: string; submittedResumeDocId: string; coverLetterDocId: string } | null> {
+    if (!application.submitted_resume_id || !application.cover_letter_id) return null;
+    const { data: docs, error } = await supabase
+      .from("submitted_documents")
+      .select("id, doc_type, content_text")
+      .eq("application_id", application.id)
+      .in("id", [application.submitted_resume_id, application.cover_letter_id]);
+    if (error || !docs) return null;
+    const resume = docs.find((d) => d.id === application.submitted_resume_id && d.doc_type === "resume");
+    const cover = docs.find((d) => d.id === application.cover_letter_id && d.doc_type === "cover_letter");
+    if (!resume?.content_text?.trim() || !cover?.content_text?.trim()) return null;
+    return {
+      resumeText: resume.content_text,
+      coverLetterText: cover.content_text,
+      submittedResumeDocId: resume.id,
+      coverLetterDocId: cover.id,
+    };
   }
 
   /**

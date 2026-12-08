@@ -17,6 +17,8 @@ export const env = {
   resendApiKey: process.env.RESEND_API_KEY,
   resendFromEmail: process.env.RESEND_FROM_EMAIL,
   cronSecret: process.env.CRON_SECRET,
+  stripeSecretKey: process.env.STRIPE_SECRET_KEY,
+  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
 };
 
 export const isSupabaseConfigured = present(env.supabaseUrl) && present(env.supabasePublishableKey);
@@ -25,6 +27,14 @@ export const isOpenAIConfigured = present(env.openaiApiKey);
 export const isResendConfigured =
   present(env.resendApiKey) && present(env.resendFromEmail);
 export const isCronSecretConfigured = present(env.cronSecret);
+/**
+ * Billing is only "live" when Stripe can both take payments AND tell us
+ * about them (webhook), and the service role exists to record what the
+ * webhook reports. Until then the app enforces no plan or credit limits
+ * at all — it never sells or gates something it cannot actually deliver.
+ */
+export const isBillingConfigured =
+  present(env.stripeSecretKey) && present(env.stripeWebhookSecret) && present(env.supabaseServiceRoleKey);
 
 function csv(value: string | undefined): string[] {
   return present(value) ? value!.split(",").map((v) => v.trim()).filter(Boolean) : [];
@@ -60,6 +70,13 @@ export const integrationConfig = {
    * credential.
    */
   greenhouseAuthorizedBoardTokens: csv(process.env.GREENHOUSE_AUTHORIZED_BOARD_TOKENS),
+};
+
+export const stripePriceIds = {
+  premium_monthly: process.env.STRIPE_PRICE_PREMIUM_MONTHLY,
+  premium_yearly: process.env.STRIPE_PRICE_PREMIUM_YEARLY,
+  credits_100: process.env.STRIPE_PRICE_CREDITS_100,
+  credits_250: process.env.STRIPE_PRICE_CREDITS_250,
 };
 
 export type IntegrationStatus = "LIVE" | "DEMO" | "NOT_CONFIGURED" | "DISABLED";

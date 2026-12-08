@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { getStripe } from "@/lib/billing/stripe";
 
 export const runtime = "nodejs";
 
@@ -19,6 +20,29 @@ export async function POST() {
 
   try {
     const serviceRole = createServiceRoleClient();
+
+    // A deleted account must stop being billed. If cancellation fails, stop
+    // here rather than delete the account and leave a live subscription
+    // the user can no longer see or cancel.
+    const stripe = getStripe();
+    if (stripe) {
+      const { data: billing } = await serviceRole
+        .from("billing_accounts")
+        .select("stripe_subscription_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (billing?.stripe_subscription_id) {
+        try {
+          await stripe.subscriptions.cancel(billing.stripe_subscription_id);
+        } catch (error) {
+          console.error("[account] subscription cancel failed", error instanceof Error ? error.message : error);
+          return NextResponse.json(
+            { error: "We couldn't cancel your Premium subscription, so your account was not deleted. Please try again." },
+            { status: 502 }
+          );
+        }
+      }
+    }
 
     const { data: resumeVersions } = await serviceRole.from("resume_versions").select("file_path").eq("user_id", user.id);
     const paths = (resumeVersions ?? []).map((r: { file_path: string }) => r.file_path);

@@ -50,6 +50,7 @@ export type ApplicationStatus =
   | "interested"
   | "queued"
   | "applying"
+  | "awaiting_approval"
   | "submitted"
   | "failed"
   | "manual_required"
@@ -130,6 +131,8 @@ export interface Profile {
   move_timeline: MoveTimeline | null;
   career_goals: CareerGoal[];
   work_authorization: WorkAuthorization | null;
+  /** "Ask me before each application is sent" — prepared drafts wait for explicit approval. */
+  review_drafts_before_submit: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -282,8 +285,35 @@ export interface Application {
   external_application_id: string | null;
   submitted_at: string | null;
   error_message: string | null;
+  /** Set when the user approved (optionally edited) the prepared CV/cover letter drafts. */
+  drafts_approved_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type BillingPlan = "free" | "premium";
+
+/** Server-written only (see 0011_billing_and_draft_approval.sql) — owners can read, never write. */
+export interface BillingAccount {
+  user_id: string;
+  plan: BillingPlan;
+  auto_apply_credits: number;
+  stripe_customer_id: string | null;
+  stripe_subscription_id: string | null;
+  subscription_status: string | null;
+  current_period_end: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreditLedgerEntry {
+  id: string;
+  user_id: string;
+  delta: number;
+  reason: "signup_grant" | "pack_purchase" | "subscription_grant" | "auto_apply" | "admin_adjustment";
+  application_id: string | null;
+  stripe_event_id: string | null;
+  created_at: string;
 }
 
 export interface ApplicationEvent {

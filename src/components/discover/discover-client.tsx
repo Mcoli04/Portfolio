@@ -131,6 +131,12 @@ export function DiscoverClient({ initialJobs, profile }: { initialJobs: JobWithM
         return;
       }
 
+      if (data.status === "awaiting_approval") {
+        toast.success("Your application is ready — review and approve it in Applications.");
+        advanceQueue();
+        return;
+      }
+
       if (data.status === "submitted") {
         setOverlay({ kind: "submitted", job });
         setTimeout(advanceQueue, 1800);
